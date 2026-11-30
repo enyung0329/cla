@@ -1,5 +1,7 @@
 'use strict';
 let roster = [];
+function idNationality(id){if(/^[A-Z][12]\d{8}$/.test(id))return '本國人';if(!id||/^[A-Z][12]\d{0,7}$/.test(id))return '';return '外國人';}
+
 function normalizedText(s) { return s.normalize('NFKC').replace(/\r/g,'').replace(/\\(?=\s*(?:\n|$))/g,'').replace(/\\([.])/g,'$1').replace(/[‐‑–—]/g,'-').replace(/([\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])/g,'$1'); }
 function parseBirthday(value) {
   value=normalizedText(value).trim();
@@ -21,6 +23,9 @@ function rosterAge(birth,end) {
 function parseRosterText(raw) {
  let text=normalizedText(raw);const people=[];
  text=text.replace(/\[護照資料開始\]([\s\S]*?)\[護照資料結束\]/g,(_,block)=>{const p=parsePassportFields(block);if(p)people.push(p);return '';});
+ // Join a standalone name, birthday and Taiwan ID before parsing the roster.
+ text=text.replace(/^([\u3400-\u9fff]{2,5})[ \t]*\n[ \t]*(\d{6,7})[ \t]*\n[ \t]*([A-Z][12]\d{8})[ \t]*$/gim,
+  (block,name,birth,id)=>parseBirthday(birth)?[name,birth,id].join(' '):block);
  // Anchors are birthdays, allowing name and ID to appear before or after them.
  const dates=[...text.matchAll(/(?:民國\s*)?\b(?:\d{2,4}([\/.\-])\d{1,2}\1\d{1,2}|\d{2,4}年\d{1,2}月\d{1,2}日?)|\b\d{6,7}\b/g)].filter(m=>{if(!/^\d{6,7}$/.test(m[0]))return true;const start=text.lastIndexOf('\n',m.index)+1,end=text.indexOf('\n',m.index);const row=text.slice(start,end<0?text.length:end);return parseBirthday(m[0])&&(/生日|出生|[A-Z][12]\d{8}/i.test(row)||/[\u3400-\u9fff]{2,5}\s+\d{6,7}/.test(row));});
  for(let i=0;i<dates.length;i++) {
@@ -37,7 +42,7 @@ function parseRosterText(raw) {
   const names=clean.match(/[\u3400-\u9fff]{2,5}/g)||[];
   const labeledName=line.match(/(?:要保人姓名|被保險人姓名|姓名)\s*[:：]\s*([^\n]+)/);
   let name=labeledName?labeledName[1].trim():(names[0]||((clean.match(/[A-Za-z]+(?:[ -][A-Za-z]+)+/)||[''])[0].trim()));
-  people.push({nationality:/^[A-Z][12]\d{8}$/.test(id)?'本國人':id?'外國人':'',id,name,birth:rocBirthday(date[0]),gender:/女/.test(line)?'女':/男/.test(line)?'男':/^[A-Z][12]\d{8}$/.test(id)?(id[1]==='1'?'男':'女'):''});
+  people.push({nationality:idNationality(id),id,name,birth:rocBirthday(date[0]),gender:/女/.test(line)?'女':/男/.test(line)?'男':/^[A-Z][12]\d{8}$/.test(id)?(id[1]==='1'?'男':'女'):''});
  }
  // Preserve people with an ID but missing birthday for manual completion.
  for(const line of text.split('\n')) {
@@ -47,11 +52,12 @@ function parseRosterText(raw) {
    const id=match[0].toUpperCase();if(people.some(p=>p.id.toUpperCase()===id))continue;
    if(/航班|去程|回程|計畫代號|預估保費/.test(line))continue;
    const name=(line.replace(match[0],'').replace(/姓名|證號|身分證字號|身份證字號|本國人|外國人|男|女/g,'').match(/[\u3400-\u9fff]{2,5}/)||[''])[0];
-   people.push({nationality:/^[A-Z][12]\d{8}$/.test(id)?'本國人':'外國人',id,name,birth:'',gender:/女/.test(line)?'女':/男/.test(line)?'男':''});
+   people.push({nationality:idNationality(id),id,name,birth:'',gender:/女/.test(line)?'女':/男/.test(line)?'男':''});
   }
  }
  const phone=(text.match(/(?<![A-Z0-9])(?:(?:\+886[- ]?9\d{2}|09\d{2})[- ]?\d{3}[- ]?\d{3}|0[2-8][- ]?\d{3,4}[- ]?\d{4}(?:\s*(?:#|分機)\d+)?)(?!\d)/i)||[''])[0];
- const address=(text.match(/(?:地址|住址|通訊地址)\s*[:：]?\s*([^\n]+)/)||[])[1]||'';
+ const address=(text.match(/(?:地址|住址|通訊地址)\s*[:：]?\s*([^\n]+)/)||[])[1]
+  ||text.split('\n').map(line=>line.trim()).find(line=>/^[\u3400-\u9fff]{1,3}[縣市][\u3400-\u9fff]{1,6}[區鄉鎮市].*\d+號/.test(line))||'';
  const flight=(label)=>((text.match(new RegExp('(?:'+label+')[^\\nA-Za-z]*([A-Za-z0-9]{2}\\s?\\d{2,4})','i'))||[])[1]||'').replace(/\s/g,'').toUpperCase();
  const bareFlights=text.split('\n').map(s=>s.trim()).map(s=>s.match(/^(?:(?:\d{4}[\/-])?\d{1,2}[\/-]\d{1,2}\s+)?([A-Z0-9]{2}\s?\d{2,4})(?:\s.*)?$/i)?.[1]).filter(Boolean).map(s=>s.replace(/\s/g,'').toUpperCase());
  const locationLabel=(text.match(/(?:旅遊地點|旅遊國家|目的地)\s*[:：]\s*([^\n]+)/)||[])[1];
@@ -65,11 +71,12 @@ function parseRosterText(raw) {
 function parsePassportFields(text) {
  const get=label=>((text.match(new RegExp('(?:^|\\n)'+label+'\\s*[:：]\\s*([^\\n]+)'))||[])[1]||'').trim();
  const id=get('身分證號'),name=get('中文姓名'),birth=get('出生日期'),passportNo=get('護照號碼'),englishName=get('英文姓名');
- if(!name&&!id&&!passportNo)return null;
- return {nationality:/^[A-Z][12]\d{8}$/.test(id)?'本國人':'',id,name,birth:rocBirthday(birth),gender:get('性別')||(/^[A-Z][12]\d{8}$/.test(id)?(id[1]==='1'?'男':'女'):''),passportNo,englishName};
+ if(!name&&!id&&!passportNo&&!get('辨識提醒'))return null;
+ return {nationality:/^[A-Z][12]\d{8}$/.test(id)?'本國人':'',id,name,birth:rocBirthday(birth),gender:get('性別')||(/^[A-Z][12]\d{8}$/.test(id)?(id[1]==='1'?'男':'女'):''),passportNo,englishName,ocrNote:get('辨識提醒')};
 }
 function rosterIssues(p) {
  const a=rosterAge(p.birth,document.getElementById('endDate').value),issues=[];
+ if(p.ocrNote)issues.push(p.ocrNote);
  if(!p.name||!p.id||!p.nationality||!p.gender)issues.push('資料待補');
  if(!parseBirthday(p.birth))issues.push('生日待確認');
  if(p.nationality==='本國人'&&!validateTwId(p.id))issues.push('證號待確認');
