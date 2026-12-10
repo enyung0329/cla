@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chunglun-wongwang-v23.5';
+const CACHE_NAME = 'chunglun-wongwang-v23.6';
 const URLS_TO_CACHE = [
   "./",
   "./index.html",
